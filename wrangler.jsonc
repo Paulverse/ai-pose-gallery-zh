@@ -7,6 +7,9 @@
     "enabled": true
   },
   "previews": {},
+  // 只通过自定义域名访问：关闭 *.workers.dev 地址与版本预览地址
+  "workers_dev": false,
+  "preview_urls": false,
   // 可选环境变量：通过 `cf workers secrets update PROXY_ALLOWED_ORIGINS --worker ai-pose-gallery-zh --text "https://..." --type secret_text`
   // 或在 Cloudflare 控制台 Variables and Secrets 中配置 PROXY_ALLOWED_ORIGINS（支持逗号分隔的精确域名或 https://*.openai.com 泛子域名）
   "assets": {
