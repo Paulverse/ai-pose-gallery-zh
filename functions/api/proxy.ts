@@ -118,7 +118,7 @@ export const handleProxy = async (context: { request: Request; env?: ProxyEnv })
   }
 
   const forwardHeaders = new Headers()
-  for (const key of ['content-type', 'authorization', 'x-goog-api-key', 'x-dashscope-async']) {
+  for (const key of ['content-type', 'authorization', 'x-goog-api-key', 'api-revision', 'x-dashscope-async']) {
     const val = request.headers.get(key)
     if (val) forwardHeaders.set(key, val)
   }

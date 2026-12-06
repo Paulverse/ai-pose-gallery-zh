@@ -1,8 +1,15 @@
 import type { ApiConfig, ImageProviderId } from '@/types/gallery'
-import { PROVIDER_META, DEFAULT_COMFY_PRESET, COMFYUI_WORKFLOW_TEMPLATES } from '@/services/aiGenerator'
+import { PROVIDER_META, DEFAULT_COMFY_PRESET, COMFYUI_WORKFLOW_TEMPLATES, GEMINI_RETIRED_MODELS } from '@/services/aiGenerator'
 import { DEFAULT_PIXAI_PARAMS, PIXAI_MODEL, PIXAI_MODELS } from '@/services/pixai'
 
 const COMFY_CONFIG_VERSION = 3
+
+// 已停用的 Gemini 模型（含自定义 ID）自动迁移到官方替代模型
+const migrateGeminiModel = (cfg: ApiConfig['providers']['gemini']): ApiConfig['providers']['gemini'] => {
+  const model = GEMINI_RETIRED_MODELS[cfg.model] ?? cfg.model
+  const custom = GEMINI_RETIRED_MODELS[cfg.customModel.trim()]
+  return custom ? { ...cfg, model: custom, customModel: '' } : { ...cfg, model }
+}
 
 export const shouldEnableProxyByDefault = (provider?: ImageProviderId) =>
   provider === 'qwen' || provider === 'doubao' || provider === 'pixai'
@@ -57,7 +64,7 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
     moderation: 'auto',
   },
   geminiParams: {
-    endpointMode: 'native',
+    endpointMode: 'interactions',
     aspectRatio: '3:4',
     imageSize: '2K',
   },
@@ -130,7 +137,7 @@ export function mergeStoredConfig(raw: unknown): ApiConfig {
     activeProvider,
     useProxy,
     providers: {
-      gemini: { ...DEFAULT_API_CONFIG.providers.gemini, ...obj.providers?.gemini },
+      gemini: migrateGeminiModel({ ...DEFAULT_API_CONFIG.providers.gemini, ...obj.providers?.gemini }),
       gpt: { ...DEFAULT_API_CONFIG.providers.gpt, ...obj.providers?.gpt },
       qwen: { ...DEFAULT_API_CONFIG.providers.qwen, ...obj.providers?.qwen },
       doubao: { ...DEFAULT_API_CONFIG.providers.doubao, ...obj.providers?.doubao },

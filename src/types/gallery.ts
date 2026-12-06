@@ -130,8 +130,23 @@ export interface GptParams {
 }
 
 export interface GeminiParams {
-  endpointMode: 'native' | 'openai_chat'
-  aspectRatio: '3:4' | '1:1' | '4:3' | '9:16' | '16:9'
+  endpointMode: 'interactions' | 'native' | 'openai_chat'
+  aspectRatio:
+    | '1:1'
+    | '2:3'
+    | '3:2'
+    | '3:4'
+    | '4:3'
+    | '4:5'
+    | '5:4'
+    | '9:16'
+    | '16:9'
+    | '21:9'
+    // 仅 gemini-nano-banana-2.1 / gemini-3.1-flash-image 支持
+    | '1:4'
+    | '4:1'
+    | '1:8'
+    | '8:1'
   imageSize: '1K' | '2K' | '4K'
 }
 

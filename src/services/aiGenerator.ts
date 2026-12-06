@@ -14,6 +14,25 @@ export interface PreparedComfyGeneration {
   workflow: Record<string, unknown>
 }
 
+/** Interactions API 的 Api-Revision 请求头（取自官方图像生成文档示例） */
+export const GEMINI_INTERACTIONS_API_REVISION = '2026-05-20'
+
+/** 已停用的 Gemini 图像模型 → 官方推荐替代模型 */
+export const GEMINI_RETIRED_MODELS: Record<string, string> = {
+  'gemini-3.1-flash-image-preview': 'gemini-nano-banana-2.1',
+  'gemini-3-pro-image-preview': 'gemini-3-pro-image',
+  'gemini-2.5-flash-image-preview': 'gemini-nano-banana-2.1',
+  'gemini-2.0-flash-preview-image-generation': 'gemini-nano-banana-2.1',
+}
+
+/** 是否支持 imageSize (1K/2K/4K)：Gemini 2.x 与 flash-lite-image 不支持 */
+export const geminiSupportsImageSize = (model: string) =>
+  !/gemini-2\.|flash-lite-image/.test(model)
+
+/** 是否支持 1:4 / 4:1 / 1:8 / 8:1 超宽高比 */
+export const geminiSupportsExtremeAspect = (model: string) =>
+  /nano-banana-2\.1|gemini-3\.1-flash-image/.test(model) && !model.includes('flash-lite')
+
 export const PROVIDER_META: Record<
   ImageProviderId,
   {
@@ -30,12 +49,13 @@ export const PROVIDER_META: Record<
     name: 'Google Gemini',
     shortName: 'Gemini',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
-    docUrl: 'https://ai.google.dev/gemini-api/docs/image-generation',
+    docUrl: 'https://aistudio.google.com/docs/image-generation',
     models: [
-      { value: 'gemini-3.1-flash-image-preview', label: 'gemini-3.1-flash-image-preview' },
-      { value: 'gemini-3-pro-image-preview', label: 'gemini-3-pro-image-preview' },
-      { value: 'gemini-2.5-flash-image', label: 'gemini-2.5-flash-image' },
-      { value: 'gemini-2.5-flash-image-preview', label: 'gemini-2.5-flash-image-preview' },
+      { value: 'gemini-nano-banana-2.1', label: 'gemini-nano-banana-2.1 (Nano Banana 2.1)' },
+      { value: 'gemini-3.1-flash-image', label: 'gemini-3.1-flash-image (Nano Banana 2)' },
+      { value: 'gemini-3-pro-image', label: 'gemini-3-pro-image (Nano Banana Pro)' },
+      { value: 'gemini-3.1-flash-lite-image', label: 'gemini-3.1-flash-lite-image (Nano Banana 2 Lite)' },
+      { value: 'gemini-2.5-flash-image', label: 'gemini-2.5-flash-image (Nano Banana)' },
       { value: 'custom', label: '自定义模型 ID' },
     ],
   },
@@ -449,6 +469,19 @@ function extractUniversalImage(json: any): string | null {
   for (const p of parts) {
     if (p.inlineData?.data) return `data:${p.inlineData.mimeType || 'image/png'};base64,${p.inlineData.data}`
     if (p.inline_data?.data) return `data:${p.inline_data.mime_type || 'image/png'};base64,${p.inline_data.data}`
+  }
+
+  // 4b. Google Gemini Interactions API: steps[type=model_output].content[type=image]
+  if (Array.isArray(json?.steps)) {
+    for (const step of json.steps) {
+      if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue
+      for (const block of step.content) {
+        if (block?.type === 'image' && block.data) {
+          return `data:${block.mime_type || 'image/png'};base64,${block.data}`
+        }
+        if (block?.type === 'image' && block.uri) return block.uri
+      }
+    }
   }
 
   // 5. OpenAI Chat Completions multimodal / markdown image
@@ -1591,11 +1624,11 @@ export async function generateCharacterImage(params: {
   // 判断当前请求是否需要转换为本地 Base64：
   // 1) 用户显式选择了 base64 模式
   // 2) 或者勾选了「附带三合一 Canvas 合成图」（本地动态绘制无公网 URL）
-  // 3) 或者使用 Gemini Native 原生接口 / OpenAI multipart/form-data 模式
+  // 3) 或者使用 Gemini Interactions / Native 原生接口 / OpenAI multipart/form-data 模式
   const needBase64 =
     config.imagePassMode === 'base64' ||
     config.sendStitchedSheet ||
-    (provider === 'gemini' && config.geminiParams.endpointMode === 'native') ||
+    (provider === 'gemini' && config.geminiParams.endpointMode !== 'openai_chat') ||
     (provider === 'gpt' && config.gptParams.endpointMode === 'images_edits')
 
   const imageRefs: string[] = needBase64
@@ -1729,7 +1762,59 @@ export async function generateCharacterImage(params: {
   // =========================================================================
   else if (provider === 'gemini') {
     const gm = config.geminiParams
-    if (gm.endpointMode === 'native') {
+    if (gm.endpointMode === 'interactions') {
+      const root = baseUrl.replace(/\/v1(?:beta)?$/, '')
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'Api-Revision': GEMINI_INTERACTIONS_API_REVISION,
+      }
+      const input = [
+        ...allImageRefs.map((du) => ({
+          type: 'image',
+          mime_type: du.match(/^data:([^;,]+)/)?.[1] || 'image/png',
+          data: du.split(',')[1],
+        })),
+        { type: 'text', text: prompt },
+      ]
+      const responseFormat: Record<string, string> = { type: 'image' }
+      const isExtremeAspect = ['1:4', '4:1', '1:8', '8:1'].includes(gm.aspectRatio)
+      if (!isExtremeAspect || geminiSupportsExtremeAspect(model)) {
+        responseFormat.aspect_ratio = gm.aspectRatio
+      }
+      if (geminiSupportsImageSize(model) && gm.imageSize) {
+        responseFormat.image_size = gm.imageSize
+      }
+
+      res = await smartFetch(
+        `${root}/v1beta/interactions`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ model, input, response_format: responseFormat, store: false }),
+        },
+        config.useProxy
+      )
+      json = await res.json()
+
+      // 正常为同步返回；若服务端以后台任务形式返回，则轮询直到结束
+      const deadline = Date.now() + 5 * 60 * 1000
+      while (res.ok && json?.id && json?.status === 'in_progress' && Date.now() < deadline) {
+        if (params.signal?.aborted) throw new DOMException('已取消', 'AbortError')
+        await new Promise((r) => setTimeout(r, 2000))
+        res = await smartFetch(
+          `${root}/v1beta/interactions/${encodeURIComponent(json.id)}`,
+          { method: 'GET', headers },
+          config.useProxy
+        )
+        json = await res.json()
+      }
+      if (res.ok && json?.status && json.status !== 'completed') {
+        const reason =
+          json?.errors?.[0]?.message || json?.errors?.[0]?.code || json?.error?.message || json.status
+        throw new Error(`[Gemini] Interactions 任务未完成：${reason}`)
+      }
+    } else if (gm.endpointMode === 'native') {
       const root = baseUrl.replace(/\/v1(?:beta)?$/, '')
       const url = `${root}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
       const parts = [
@@ -1738,11 +1823,13 @@ export async function generateCharacterImage(params: {
         })),
         { text: prompt },
       ]
-      const isGemini3 = model.includes('gemini-3')
-      const imageConfig: Record<string, string> = {
-        aspectRatio: gm.aspectRatio,
+      const imageConfig: Record<string, string> = {}
+      const isExtremeAspect = ['1:4', '4:1', '1:8', '8:1'].includes(gm.aspectRatio)
+      // 超宽高比仅部分模型支持；其余模型不传，由模型按参考图自动匹配
+      if (!isExtremeAspect || geminiSupportsExtremeAspect(model)) {
+        imageConfig.aspectRatio = gm.aspectRatio
       }
-      if (isGemini3 && gm.imageSize) {
+      if (geminiSupportsImageSize(model) && gm.imageSize) {
         imageConfig.imageSize = gm.imageSize
       }
 
@@ -1887,6 +1974,9 @@ export async function generateCharacterImage(params: {
     const fallbackText =
       json?.choices?.[0]?.message?.content ||
       json?.output?.choices?.[0]?.message?.content?.[0]?.text ||
+      json?.steps
+        ?.flatMap((step: any) => (step?.type === 'model_output' ? step.content || [] : []))
+        .find((block: any) => block?.type === 'text')?.text ||
       JSON.stringify(json).slice(0, 260)
     throw new Error(`接口已响应但未解析到图片输出：${fallbackText}`)
   }

@@ -53,6 +53,8 @@ import {
   detectComfyUi,
   fileToDataUrl,
   fetchComfyObjectInfo,
+  geminiSupportsExtremeAspect,
+  geminiSupportsImageSize,
   parseComfyWorkflowNodes,
   PROVIDER_META,
   stitchRecipeCanvas,
@@ -80,6 +82,13 @@ export const Route = createFileRoute('/studio')({
   staticData: { title: 'AI 合成台' },
   component: StudioPage,
 })
+
+const GEMINI_ASPECT_RATIOS: GeminiParams['aspectRatio'][] = [
+  '3:4', '2:3', '4:5', '9:16', '1:1', '4:3', '3:2', '5:4', '16:9', '21:9',
+]
+const GEMINI_ASPECT_RATIOS_EXTENDED: GeminiParams['aspectRatio'][] = [
+  ...GEMINI_ASPECT_RATIOS, '1:4', '1:8', '4:1', '8:1',
+]
 
 const PROVIDER_LIST: ImageProviderId[] = ['gemini', 'gpt', 'qwen', 'doubao', 'pixai', 'comfyui']
 
@@ -134,6 +143,7 @@ function StudioPage() {
   const activeProvider = apiConfig.activeProvider
   const providerMeta = PROVIDER_META[activeProvider]
   const providerCfg = apiConfig.providers[activeProvider]
+  const activeModel = providerCfg.model === 'custom' ? providerCfg.customModel.trim() : providerCfg.model
   const gptCfg = apiConfig.providers.gpt
   const gptModel = gptCfg.model === 'custom' ? gptCfg.customModel.trim() : gptCfg.model
   const supportsInputFidelity = Boolean(getGptInputFidelity(gptModel, 'high') || getGptInputFidelity(gptModel, 'low'))
@@ -1111,6 +1121,7 @@ function StudioPage() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
+                          <SelectItem value="interactions">Interactions (/v1beta/interactions)</SelectItem>
                           <SelectItem value="native">Native (:generateContent)</SelectItem>
                           <SelectItem value="openai_chat">OpenAI Chat (/v1/chat/completions)</SelectItem>
                         </SelectContent>
@@ -1127,14 +1138,18 @@ function StudioPage() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="3:4">3:4</SelectItem>
-                          <SelectItem value="9:16">9:16</SelectItem>
-                          <SelectItem value="1:1">1:1</SelectItem>
-                          <SelectItem value="4:3">4:3</SelectItem>
-                          <SelectItem value="16:9">16:9</SelectItem>
+                          {(geminiSupportsExtremeAspect(activeModel)
+                            ? GEMINI_ASPECT_RATIOS_EXTENDED
+                            : GEMINI_ASPECT_RATIOS
+                          ).map((ratio) => (
+                            <SelectItem key={ratio} value={ratio}>
+                              {ratio}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     </Field>
+                    {geminiSupportsImageSize(activeModel) && (
                     <Field label={t('分辨率 (imageSize)')}>
                       <Select
                         value={apiConfig.geminiParams.imageSize}
@@ -1152,6 +1167,7 @@ function StudioPage() {
                         </SelectContent>
                       </Select>
                     </Field>
+                    )}
                   </>
                 )}
 
